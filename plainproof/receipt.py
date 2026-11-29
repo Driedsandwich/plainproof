@@ -84,8 +84,10 @@ section{padding:16px}table{table-layout:auto}.metrics{grid-template-columns:1fr}
              f'<h1>{esc(label)}</h1><p class="requirement">{esc(data["requirement"])}</p>']
     reason = data.get('verdict_reason')
     if reason:
-        words = {'marker_never_seen': "The run's marker never appeared in visible page text."}.get(
-            reason, reason.replace('_', ' ').capitalize() + '.')
+        words = {
+            'marker_never_seen': "The run's marker never appeared in visible page text.",
+            'no_actions_executed': 'The operator executed no actions, so the checks were not exercised.',
+        }.get(reason, reason.replace('_', ' ').capitalize() + '.')
         parts.append(f'<p class="reason">{esc(words)}</p>')
     if tone == 'stopped':
         parts.append('<p class="reason">' + esc(data.get('stop_reason', verdict).replace('_', ' ')) + '</p>')

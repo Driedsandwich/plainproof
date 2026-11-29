@@ -13,7 +13,10 @@ def claim_verdict(claim):
 def evaluate(checks, checkpoints, stop, *, agent_task='', marker='', steps=()):
     results = []
     missing = False
+    check_mentions_marker = False
     for check in checks:
+        if marker and marker in check['text']:
+            check_mentions_marker = True
         targets = [p for p in checkpoints if
                    (p['source'] in {'model', 'audit'} if check['when'] == 'after_each_reload'
                     else p['source'] in {'end', 'audit'})]
@@ -34,17 +37,20 @@ def evaluate(checks, checkpoints, stop, *, agent_task='', marker='', steps=()):
             results.append({'check': check, 'checkpoint': cp['id'], 'source': cp['source'],
                             'passed': passed, 'actual_count': count, 'evidence': snippet,
                             'covered': covered, 'screenshot': cp['screenshot']})
-    reason = None
     if stop == 'safety_check':
-        verdict = 'stopped_safety_check'
-    elif stop == 'error':
-        verdict = 'ERROR'
-    elif (marker and marker in agent_task and
-          not any(s.get('marker_seen') is True for s in steps) and
-          not any(marker in p['page_text'] for p in checkpoints)):
-        verdict, reason = 'INCONCLUSIVE', 'marker_never_seen'
-    elif stop != 'model_finished' or missing:
-        verdict = 'INCONCLUSIVE'
-    else:
-        verdict = 'FAIL' if any(r['passed'] is False for r in results) else 'PASS'
-    return verdict, results, reason
+        return 'stopped_safety_check', results, None
+    if stop == 'error':
+        return 'ERROR', results, None
+    steps = tuple(steps)
+    if (marker and (check_mentions_marker or marker in agent_task) and
+            not any(s.get('marker_seen') is True for s in steps) and
+            not any(marker in p['page_text'] for p in checkpoints)):
+        return 'INCONCLUSIVE', results, 'marker_never_seen'
+    if stop == 'model_finished' and not any(
+            isinstance(s.get('executed'), list) and
+            any(a['type'] not in {'wait', 'screenshot', 'move'} for a in s['executed']) for s in steps):
+        return 'INCONCLUSIVE', results, 'no_actions_executed'
+    if stop != 'model_finished' or missing:
+        return 'INCONCLUSIVE', results, None
+    verdict = 'FAIL' if any(r['passed'] is False for r in results) else 'PASS'
+    return verdict, results, None

@@ -218,6 +218,9 @@ async def repair(receipt_dir, config, *, fixer='spark', fresh_check=False, on_ev
         original = json.loads(raw)
         if original.get('format_version') != 1 or original.get('verdict') != 'FAIL':
             raise RepairRejected('Repair requires a version 1 FAIL receipt')
+        if len(original['steps']) > config.max_steps:
+            raise RepairRejected('Source receipt has more steps than --max-steps allows; '
+                                 'rerun repair with a larger --max-steps')
         validate_plan(original['resolved_plan'])
         if app is None or config.app_url or config.model not in PRICES:
             raise RepairRejected('Repair requires an app directory and a supported model')
@@ -278,7 +281,7 @@ async def repair(receipt_dir, config, *, fixer='spark', fresh_check=False, on_ev
         record['validation_results'].append({'guard': 'edits', 'passed': True})
         emit('Replaying the recorded actions and checks · zero model calls')
         result = await replay(source.parent, Config(out=str(out / 'replay'), app_dir=str(patched),
-            max_steps=max(config.max_steps, len(original['steps'])), timeout_s=config.timeout_s))
+            max_steps=config.max_steps, timeout_s=config.timeout_s))
         record.update(replay_verdict=result['verdict'], replay_receipt='replay/receipt.html',
                       verdict={'PASS': 'FIXED', 'FAIL': 'NOT_FIXED',
                                'INCONCLUSIVE': 'INCONCLUSIVE'}.get(result['verdict'], 'ERROR'))
