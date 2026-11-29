@@ -12,6 +12,12 @@ Stay on this page; do not open other sites or enter any personal data.
 Any text you type must be the unique marker provided in your task.
 """
 
+NAMED = {key.upper(): key for key in (
+    'Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft',
+    'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space', 'Shift', 'Alt',
+    *(f'F{i}' for i in range(1, 13)),
+)}
+
 
 class Driver:
     def __init__(self, page, url, out, receipt, emit):
@@ -75,12 +81,12 @@ class Driver:
                        'ENTER': 'Enter', 'ESC': 'Escape', 'SPACE': 'Space'}
             keys = [aliases.get(k.upper(), k if len(k) > 1 else k.lower()) for k in action['keys']]
             names = {k.upper() for k in keys}
-            if not names & {'CONTROL', 'META'} and any(len(k) == 1 and k.isprintable() for k in keys):
+            if not names & {'CONTROL', 'META'} and names - NAMED.keys():
                 raise ValueError('Typed text must be the run marker')
             if names == {'F5'} or names in ({'CONTROL', 'R'}, {'META', 'R'}):
                 await self.reload('model')
             else:
-                await p.keyboard.press('+'.join(keys))
+                await p.keyboard.press('+'.join(NAMED.get(k.upper(), k) for k in keys))
         elif kind == 'move':
             await p.mouse.move(action['x'], action['y'])
         elif kind == 'scroll':
