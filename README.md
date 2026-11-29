@@ -30,7 +30,7 @@ The planner chooses the checks, and a weak plan remains possible. Both the origi
 
 ## Safety boundary
 
-Each run uses a sandboxed headless browser with a fresh context. Browser HTTP(S) and WebSocket requests are restricted to the app's origin. Service workers are blocked, downloads are disabled, extra pages are closed, and dialogs are dismissed. When checking a local app directory, Plainproof refuses requests through symlinks. Typed text must match the run marker exactly. Named keys and Control or Meta shortcuts are allowed. Generic `computer_action_requires_confirmation` checks are acknowledged only with the explicit `--approve-confirmations` flag (or the UI checkbox), and only on the exact local app entry page or its `index.html`. When the operator leaves the approved entry page, the rest of that approved batch is skipped. Any other safety check stops the run before the associated actions. A PASS requires at least one executed interacting action. This browser boundary is not a hardened VM for hostile applications. Credentials come only from the process environment: the planner, operator and Spark fixer read `MODEL_API_KEY`, and the optional Muse Code fixer requires `META_API_KEY`, the variable the `muse` CLI itself reads. There is no credential field in the UI. The UI binds to loopback, rejects foreign Host/Origin requests, and cannot be framed. Run files are served in a sandbox that blocks scripts.
+Each run uses a sandboxed headless browser with a fresh context. Browser HTTP(S) and WebSocket requests are restricted to the app's origin. Service workers are blocked, downloads are disabled, extra pages are closed, and dialogs are dismissed. When checking a local app directory, Plainproof refuses requests through symlinks. Typed text must match the run marker exactly. Only navigation and editing keys (Enter, Tab, Escape, Backspace, Delete, arrows, Home, End, Page Up/Down, Space, F1–F12) and Control or Meta shortcuts are allowed. Generic `computer_action_requires_confirmation` checks are acknowledged only with the explicit `--approve-confirmations` flag (or the UI checkbox), and only on the exact local app entry page or its `index.html`. When the operator leaves the approved entry page, the rest of that approved batch is skipped. Any other safety check stops the run before the associated actions. A PASS requires at least one executed interacting action. This browser boundary is not a hardened VM for hostile applications. Credentials come only from the process environment: the planner, operator and Spark fixer read `MODEL_API_KEY`, and the optional Muse Code fixer requires `META_API_KEY`, the variable the `muse` CLI itself reads. There is no credential field in the UI. The UI binds to loopback, rejects foreign Host/Origin requests, and cannot be framed. Run files are served in a sandbox that blocks scripts.
 
 ## Measured results
 
@@ -121,6 +121,8 @@ python day1_minimal/test_offline.py
 
 The main suite forbids construction of a real API client in integration tests and includes the no-op delete regression, normal add-then-delete, replay guard checks, both demo repairs, rejected/ineffective repairs, original-file integrity, CLI exit codes and the rendered web repair flow. The automated suite tests the Muse Code adapter with a fake local executable (flags, usage parsing, file audits); the real Muse Code runs are in the results table. The archived day-1 suite is separate. Mock plans recognize a few demo scenarios; they do not demonstrate general model ability. Set `PLAINPROOF_TEST_OUT` to put the main suite's artifacts outside `test-artifacts/` (the selected directory is replaced on each run).
 
+Run the boundary scripts with `for t in tests/test_boundary_*.py; do python -m tests.$(basename $t .py) || break; done` and the unittest modules with `python -m unittest tests.test_boundary_controls tests.test_boundary_root_and_actions tests.test_boundary_presses`. These tests need no browser, and some scripts need loopback sockets.
+
 ## Limits and account observations
 
 - On my account on Oct 27, 2026, the native computer tool returned HTTP 400, `"Unsupported tool type: 'computer'"`, for `muse-wonder-1.0`, while `muse-spark-1.3` accepted it. Muse Spark 1.3 is therefore the operator; Wonder stays selectable.
@@ -135,6 +137,7 @@ The main suite forbids construction of a real API client in integration tests an
 - Replay repeats coordinates and does not adapt to layout or timing changes. The source receipt's SHA-256 records provenance, not a tamper-proof signature.
 - Receipts include app content and screenshots. Use synthetic data and review artifacts before sharing. Costs are estimates from reported token usage, not billing reconciliation.
 - The marker guard was added after the Oct 27 check rows above; the repair rows came later and their replays include it. It is covered by the offline tests and by one real add-then-delete run on Oct 27 (PASS, marker seen after action batch 3 of 4 and gone at the end, 63 s, $0.040).
+- The measured result rows above were recorded before these boundary rules were added.
 
 ## Built during the hackathon
 
