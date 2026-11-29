@@ -75,6 +75,8 @@ class Driver:
                        'ENTER': 'Enter', 'ESC': 'Escape', 'SPACE': 'Space'}
             keys = [aliases.get(k.upper(), k if len(k) > 1 else k.lower()) for k in action['keys']]
             names = {k.upper() for k in keys}
+            if not names & {'CONTROL', 'META'} and any(len(k) == 1 and k.isprintable() for k in keys):
+                raise ValueError('Typed text must be the run marker')
             if names == {'F5'} or names in ({'CONTROL', 'R'}, {'META', 'R'}):
                 await self.reload('model')
             else:
@@ -85,6 +87,8 @@ class Driver:
             await p.mouse.move(action['x'], action['y'])
             await p.mouse.wheel(action['scroll_x'], action['scroll_y'])
         elif kind == 'type':
+            if action['text'] != self.receipt['marker']:
+                raise ValueError('Typed text must be the run marker')
             await p.keyboard.insert_text(action['text'])
         elif kind == 'wait':
             await asyncio.sleep(.25)
@@ -95,10 +99,13 @@ class Driver:
         self.assert_location()
 
 
-async def execute_batch(driver, actions, record):
+async def execute_batch(driver, actions, record, confirmed=False):
     driver.modal_changed = False
     try:
         for action in actions:
+            if confirmed and not driver.can_confirm():
+                record['interrupted'] = 'left the approved page; remaining actions skipped'
+                break
             await driver.execute(action)
             record['executed'].append(action)
             if driver.modal_changed:
@@ -148,7 +155,7 @@ async def operate(create, driver, task, png, receipt, config):
                 if checks and not driver.can_confirm():
                     return 'safety_check'
                 record['acknowledgements'].extend(checks)
-                await execute_batch(driver, call['actions'], record)
+                await execute_batch(driver, call['actions'], record, confirmed=bool(checks))
                 name, png = await driver.screenshot('step')
                 record['screenshot'] = name
                 payload.append({'type': 'computer_call_output', 'call_id': call['call_id'],

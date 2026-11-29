@@ -13,6 +13,8 @@ from plainproof.repair import repair
 
 ROOT = Path(__file__).resolve().parent.parent
 VARIANTS = {'correct', 'bug_reload', 'bug_counter'}
+FRAME_CSP = "frame-ancestors 'none'"
+RUN_CSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; " + FRAME_CSP
 
 
 class Job:
@@ -38,11 +40,17 @@ def make_server(port=8765, out='runs', timeout_s=180):
         def log_message(self, *_):
             pass
 
-        def send(self, status, body, typ='application/json'):
+        def end_headers(self):
+            self.send_header('X-Frame-Options', 'DENY')
+            super().end_headers()
+
+        def send(self, status, body, typ='application/json', csp=None):
             self.send_response(status)
             self.send_header('Content-Type', typ)
             self.send_header('Content-Length', str(len(body)))
             self.send_header('X-Content-Type-Options', 'nosniff')
+            if csp:
+                self.send_header('Content-Security-Policy', csp)
             self.end_headers()
             self.wfile.write(body)
 
@@ -148,7 +156,7 @@ def make_server(port=8765, out='runs', timeout_s=180):
                     pass
                 return
             if path == '/':
-                return self.send(200, (ROOT / 'web/index.html').read_bytes(), 'text/html; charset=utf-8')
+                return self.send(200, (ROOT / 'web/index.html').read_bytes(), 'text/html; charset=utf-8', FRAME_CSP)
             if path.startswith('/runs/'):
                 parts = path.split('/')[2:]
                 # CLI replay/control receipts live beside web jobs and remain
@@ -159,7 +167,8 @@ def make_server(port=8765, out='runs', timeout_s=180):
                 target = (output / Path(*parts)).resolve()
                 if output not in target.parents or not target.is_file():
                     return self.send(404, b'{}')
-                return self.send(200, target.read_bytes(), mimetypes.guess_type(target)[0] or 'application/octet-stream')
+                return self.send(200, target.read_bytes(),
+                                 mimetypes.guess_type(target)[0] or 'application/octet-stream', RUN_CSP)
             return self.send(404, b'{}')
     return ThreadingHTTPServer(('127.0.0.1', port), Handler)
 

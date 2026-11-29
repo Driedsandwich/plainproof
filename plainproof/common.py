@@ -78,6 +78,28 @@ class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def send_head(self):
+        root = Path(self.directory)
+        target = Path(self.translate_path(self.path))
+        try:
+            if (any(p.is_symlink() for p in (target, *target.parents) if p.is_relative_to(root)) or
+                    not target.resolve().is_relative_to(root)):
+                self.send_error(404)
+                return None
+            # The base handler also selects an index for directory URLs.
+            if target.is_dir() and urlsplit(self.path).path.endswith(('/', '%2f', '%2F')):
+                for name in getattr(self, 'index_pages', ('index.html', 'index.htm')):
+                    index = target / name
+                    if index.is_file():
+                        if index.is_symlink():
+                            self.send_error(404)
+                            return None
+                        break
+        except (OSError, RuntimeError, ValueError):
+            self.send_error(404)
+            return None
+        return super().send_head()
+
 
 @contextmanager
 def app_server(directory=None, url=None):
@@ -86,7 +108,10 @@ def app_server(directory=None, url=None):
         parts = urlsplit(url)
         yield urlunsplit(parts._replace(path=parts.path or '/'))
         return
-    path = Path(directory).resolve()
+    path = Path(directory)
+    if path.is_symlink():
+        raise ValueError('App directory must not be a symlink')
+    path = path.resolve()
     if not path.is_dir():
         raise ValueError('App directory does not exist')
     server = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(QuietHandler, directory=str(path)))

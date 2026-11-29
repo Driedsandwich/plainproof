@@ -154,7 +154,7 @@ async def suite():
     cp = [dict(id='a', source='model', page_text='one one', screenshot='a.png'),
           dict(id='b', source='audit', page_text='one', screenshot='b.png')]
     check = dict(id='n', kind='text_count', text='one', count=1, when='after_each_reload')
-    assert evaluate([check], cp, 'model_finished')[0] == 'FAIL'
+    assert evaluate([check], cp, 'model_finished', steps=[{'executed': [{'type': 'click'}]}])[0] == 'FAIL'
     print('PASS every checkpoint is evaluated (later success cannot mask earlier failure)')
     absent = dict(id='deleted', kind='text_absent', text='unique-marker', when='end')
     end = [dict(id='end', source='end', page_text='0 items left', screenshot='end.png')]
@@ -162,13 +162,16 @@ async def suite():
     for checks in ([absent], [dict(absent, kind='text_visible')]):
         verdict, _, reason = evaluate(checks, end, 'model_finished', **args)
         assert verdict == 'INCONCLUSIVE' and reason == 'marker_never_seen'
-    assert evaluate([absent], end, 'model_finished', **args, steps=[{'marker_seen': True}])[0] == 'PASS'
+    assert evaluate([absent], end, 'model_finished', **args, steps=[{'marker_seen': True, 'executed': [{'type': 'click'}]}])[0] == 'PASS'
     seen = [dict(id='early', source='model', page_text='unique-marker', screenshot='early.png')]
-    assert evaluate([absent], seen + end, 'model_finished', **args)[0] == 'PASS'
-    assert evaluate([absent], end, 'model_finished', marker='unique-marker', agent_task='Observe counter.')[0] == 'PASS'
+    assert evaluate([absent], seen + end, 'model_finished', **args, steps=[{'executed': [{'type': 'click'}]}])[0] == 'PASS'
+    # A marker named only by a check is guarded too: an unseen marker cannot make an absence check pass.
+    assert evaluate([absent], end, 'model_finished', marker='unique-marker', agent_task='Observe counter.',
+                    steps=[{'executed': [{'type': 'click'}]}])[::2] == ('INCONCLUSIVE', 'marker_never_seen')
+    assert evaluate([absent], end, 'model_finished', steps=())[2] == 'no_actions_executed'
     assert evaluate([absent], end, 'error', **args)[0] == 'ERROR'
     assert evaluate([absent], end, 'safety_check', **args)[0] == 'stopped_safety_check'
-    print('PASS marker guard: overrides passing/failing checks; accepts step/checkpoint sightings; scoped to task; preserves errors/safety')
+    print('PASS marker guard: overrides passing/failing checks; accepts step/checkpoint sightings; covers task and checks; needs executed actions; preserves errors/safety')
     async with async_playwright() as pw:
         with app_server(ROOT / 'demo_app/correct') as url:
             browser, page = await sandbox(pw, url, dict(width=1024, height=768))
