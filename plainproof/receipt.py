@@ -85,6 +85,7 @@ section{padding:16px}table{table-layout:auto}.metrics{grid-template-columns:1fr}
     reason = data.get('verdict_reason')
     if reason:
         words = {
+            'action_limit': 'A step exceeded the action limit.',
             'marker_never_seen': "The run's marker never appeared in visible page text.",
             'no_actions_executed': 'The operator executed no actions, so the checks were not exercised.',
         }.get(reason, reason.replace('_', ' ').capitalize() + '.')

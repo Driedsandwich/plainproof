@@ -8,6 +8,7 @@ import os
 import stat
 import time
 from pathlib import Path, PurePosixPath
+from .agent import MAX_ACTIONS
 from .common import PRICES, cost, empty_usage, redact
 from .fixers import MuseCodeFixer, SparkFixer
 from .planner import validate_plan
@@ -192,6 +193,16 @@ pre{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:18px}}a{{color:#125a9
 
 async def repair(receipt_dir, config, *, fixer='spark', fresh_check=False, on_event=None,
                  fixer_impl=None):
+    started = time.monotonic()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + config.timeout_s
+
+    def remaining():
+        seconds = deadline - loop.time()
+        if not seconds > 0:
+            raise TimeoutError
+        return seconds
+
     source = Path(receipt_dir).resolve() / 'receipt.json'
     app = Path(config.app_dir).absolute() if config.app_dir else None
     output = Path(config.out).resolve()
@@ -201,7 +212,6 @@ async def repair(receipt_dir, config, *, fixer='spark', fresh_check=False, on_ev
     if output == source.parent or source.parent in output.parents:
         raise ValueError('Repair output must be outside the source receipt directory')
     out = prepare(output)
-    started = time.monotonic()
     record = dict(format_version=1, verdict='ERROR', source_receipt=str(source),
         source_sha256=None, source_receipt_html=os.path.relpath(source.with_suffix('.html'), out),
         model=config.model, fixer=fixer, mock=config.mock, model_calls={'fixer': 0},
@@ -221,6 +231,8 @@ async def repair(receipt_dir, config, *, fixer='spark', fresh_check=False, on_ev
         if len(original['steps']) > config.max_steps:
             raise RepairRejected('Source receipt has more steps than --max-steps allows; '
                                  'rerun repair with a larger --max-steps')
+        if any(len(step['executed']) > MAX_ACTIONS for step in original['steps']):
+            raise RepairRejected(f'Source receipt step exceeds the {MAX_ACTIONS}-action limit')
         validate_plan(original['resolved_plan'])
         if app is None or config.app_url or config.model not in PRICES:
             raise RepairRejected('Repair requires an app directory and a supported model')
@@ -257,9 +269,10 @@ async def repair(receipt_dir, config, *, fixer='spark', fresh_check=False, on_ev
             else:
                 raise RepairRejected('Unknown fixer')
         emit('Proposing a minimal app repair')
-        async with asyncio.timeout(config.timeout_s):
+        async with asyncio.timeout(remaining()):
             mutated = bool(getattr(adapter, 'mutates_app', False))
             proposal = await adapter.propose(context, shot.read_bytes(), patched, out, record)
+        remaining()
         if mutated:
             after = snapshot(patched)
             if set(after) != set(before):
@@ -280,8 +293,10 @@ async def repair(receipt_dir, config, *, fixer='spark', fresh_check=False, on_ev
         record.update(diagnosis=proposal['diagnosis'], edits=proposal['edits'], risk=proposal['risk'])
         record['validation_results'].append({'guard': 'edits', 'passed': True})
         emit('Replaying the recorded actions and checks · zero model calls')
-        result = await replay(source.parent, Config(out=str(out / 'replay'), app_dir=str(patched),
-            max_steps=config.max_steps, timeout_s=config.timeout_s))
+        async with asyncio.timeout_at(deadline):
+            result = await replay(source.parent, Config(out=str(out / 'replay'), app_dir=str(patched),
+                max_steps=config.max_steps, timeout_s=remaining()))
+        remaining()
         record.update(replay_verdict=result['verdict'], replay_receipt='replay/receipt.html',
                       verdict={'PASS': 'FIXED', 'FAIL': 'NOT_FIXED',
                                'INCONCLUSIVE': 'INCONCLUSIVE'}.get(result['verdict'], 'ERROR'))
@@ -290,10 +305,12 @@ async def repair(receipt_dir, config, *, fixer='spark', fresh_check=False, on_ev
         if fresh_check and record['verdict'] == 'FIXED':
             emit('Running a separate fresh check on the patched app')
             try:
-                fresh = await run(Config(out=str(out / 'fresh_check'), app_dir=str(patched),
-                    requirement=original['requirement'], model=config.model, mock=config.mock,
-                    approve_confirmations=config.approve_confirmations,
-                    max_steps=config.max_steps, timeout_s=config.timeout_s))
+                async with asyncio.timeout_at(deadline):
+                    fresh = await run(Config(out=str(out / 'fresh_check'), app_dir=str(patched),
+                        requirement=original['requirement'], model=config.model, mock=config.mock,
+                        approve_confirmations=config.approve_confirmations,
+                        max_steps=config.max_steps, timeout_s=remaining()))
+                remaining()
                 record.update(fresh_check_verdict=fresh['verdict'], fresh_check_receipt='fresh_check/receipt.html',
                               fresh_check_result=fresh)
             except Exception as exc:
@@ -301,6 +318,8 @@ async def repair(receipt_dir, config, *, fixer='spark', fresh_check=False, on_ev
     except RepairRejected as exc:
         record.update(verdict='REPAIR_REJECTED', reason=str(exc))
         record['validation_results'].append({'guard': 'repair', 'passed': False, 'reason': str(exc)})
+    except TimeoutError:
+        record.update(verdict='ERROR', reason='Repair time budget exhausted')
     except Exception as exc:
         # Exception bodies can include response data, credentials or image URLs.
         record.update(verdict='ERROR', reason=(str(exc) if isinstance(exc, RuntimeError) and

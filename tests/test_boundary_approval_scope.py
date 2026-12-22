@@ -75,6 +75,12 @@ class Page:
     async def evaluate(self, script, arg=None):
         return False
 
+    def on(self, name, handler):
+        pass
+
+    def remove_listener(self, name, handler):
+        pass
+
     def is_closed(self):
         return False
 

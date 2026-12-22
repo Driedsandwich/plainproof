@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 from playwright.async_api import async_playwright
-from plainproof.agent import Driver, sandbox
+from plainproof.agent import Driver, execute_batch, sandbox
 from plainproof.common import app_server, cost
 from plainproof.fixers import MuseCodeFixer, SparkFixer
 from plainproof.judge import evaluate
@@ -180,8 +180,9 @@ async def suite():
                     assert urllib.request.urlopen(foreign_url).status == 200
                     value = await page.evaluate("url => fetch(url, {mode:'no-cors'}).then(()=>false).catch(()=>true)", foreign_url)
                     assert value is True
-                driver = Driver(page, url, OUT, {'checkpoints': []}, lambda e: None)
+                driver = Driver(page, url, OUT, {'checkpoints': [], 'marker': 'fixture-marker'}, lambda e: None)
                 assert driver.can_confirm()
+                await approved_fragment_navigation(driver)
                 await page.goto(url + '?other=page')
                 assert not driver.can_confirm()
             finally:
@@ -210,6 +211,23 @@ async def suite():
             assert SENTINEL not in text and 'meta-credential-sentinel-never-write-5203' not in text and 'base64' not in text, path
     print('PASS all receipts: no credential, no base64; HTML includes standalone PNG images')
     print('ALL TESTS PASSED (offline; Playwright headless Chromium only)')
+
+
+async def approved_fragment_navigation(driver):
+    page = driver.page
+    await page.evaluate('''() => {
+        const anchor = document.createElement('a');
+        anchor.href = '#details';
+        anchor.textContent = 'See details';
+        document.body.prepend(anchor);
+    }''')
+    box = await page.get_by_text('See details').bounding_box()
+    actions = [dict(type='click', button='left', x=box['x'] + box['width'] / 2,
+                    y=box['y'] + box['height'] / 2), dict(type='keypress', keys=['Tab'])]
+    step = {'executed': []}
+    await execute_batch(driver, actions, step, confirmed=True)
+    assert page.url.endswith('#details') and step['executed'] == actions, step
+    print('PASS confirmed actions stay in scope during fragment navigation')
 
 
 def file_bytes(root):

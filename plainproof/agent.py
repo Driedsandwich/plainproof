@@ -1,5 +1,6 @@
 """Computer-tool protocol and screenshot driver, generalized from the supplied harness."""
 import asyncio
+from urllib.parse import urldefrag
 from .common import CONFIRM, account, as_dict, image_url, is_local, origin, output_text
 
 SYSTEM = """You operate a browser through screenshots and the computer tool.
@@ -17,6 +18,7 @@ NAMED = {key.upper(): key for key in (
     'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space', 'Shift', 'Alt',
     *(f'F{i}' for i in range(1, 13)),
 )}
+MAX_ACTIONS = 64
 
 
 class Driver:
@@ -107,9 +109,20 @@ class Driver:
 
 async def execute_batch(driver, actions, record, confirmed=False):
     driver.modal_changed = False
+    page = driver.page
+    approved_page = urldefrag(page.url).url if confirmed and driver.can_confirm() else None
+    left_approved_page = False
+
+    def navigated(frame):
+        nonlocal left_approved_page
+        if frame == page.main_frame and urldefrag(frame.url).url != approved_page:
+            left_approved_page = True
+
+    if confirmed:
+        page.on('framenavigated', navigated)
     try:
         for action in actions:
-            if confirmed and not driver.can_confirm():
+            if confirmed and (left_approved_page or urldefrag(page.url).url != approved_page):
                 record['interrupted'] = 'left the approved page; remaining actions skipped'
                 break
             await driver.execute(action)
@@ -118,6 +131,8 @@ async def execute_batch(driver, actions, record, confirmed=False):
                 record['interrupted'] = 'dialog dismissed; remaining actions skipped'
                 break
     finally:
+        if confirmed:
+            page.remove_listener('framenavigated', navigated)
         driver.assert_location()
         seen = await driver.page.evaluate('(marker) => document.body.innerText.includes(marker)',
                                           driver.receipt['marker'])
@@ -144,11 +159,16 @@ async def operate(create, driver, task, png, receipt, config):
                 return 'incomplete'
             return 'model_finished'
         payload = []
+        action_count = sum(len(call['actions']) for call in calls)
         pending = [s for c in calls for s in c.get('pending_safety_checks', [])]
-        record = {'response_id': previous, 'actions': [a for c in calls for a in c['actions']],
+        record = {'response_id': previous, 'actions': [],
                   'executed': [], 'pending_safety_checks': pending, 'acknowledgements': [], 'errors': []}
         receipt['steps'].append(record)
         try:
+            if action_count > MAX_ACTIONS:
+                record['action_count'] = action_count
+                return 'max_actions'
+            record['actions'] = [a for c in calls for a in c['actions']]
             if pending and not (config.approve_confirmations and driver.can_confirm() and
                                 all(s.get('code') == CONFIRM for s in pending)):
                 return 'safety_check'

@@ -77,7 +77,7 @@ python -m plainproof replay runs/offline-before \
 # Expected PASS, zero model calls and $0.
 ```
 
-Inspect `runs/offline-before/receipt.html` and `runs/offline-after/receipt.html`; each HTML receipt embeds its screenshots and can be opened directly. Replay uses recorded executed actions and checks in a fresh browser context, with no API credential required. Use a fresh, empty output directory for each run. PASS exits 0, FAIL exits 1, and other verdicts exit 2.
+Inspect `runs/offline-before/receipt.html` and `runs/offline-after/receipt.html`; each HTML receipt embeds its screenshots and can be opened directly. Replay uses recorded executed actions and checks in a fresh browser context, with no API credential required. Because replay executes the actions recorded in the receipt, replay only receipts you created or trust, and only against a test app. Use a fresh, empty output directory for each run. PASS exits 0, FAIL exits 1, and other verdicts exit 2.
 
 ## Repair loop
 
@@ -90,6 +90,8 @@ python -m plainproof repair runs/offline-before --app-dir demo_app/bug_counter \
 ```
 
 For a real repair, omit `--mock` and supply `MODEL_API_KEY` in the environment. The default fixer/model is `spark` / `muse-spark-1.3`. `--fresh-check --approve-confirmations` optionally runs a separate fresh planner/operator check after FIXED; its verdict is recorded as `fresh_check_verdict` and does not replace the replay verdict. In the web UI, a FAIL reveals **Propose a fix**, which streams repair status and shows the banner, colored diff, and receipt links for that run's app variant and offline setting.
+
+For repair, `--timeout-s` sets one time budget in seconds for the whole repair, including proposal, replay, and any fresh check. Each stage uses the time remaining. Cleanup and writing receipts can finish after the deadline.
 
 Only existing UTF-8 `.html`, `.js`, `.css`, `.json` and `.txt` files are supported, with a 2 MB (2,000,000 byte) total limit. Symlinks, special files and unsupported files are refused. Repairs use 1–5 uniquely matched replacements, at most 4,000 characters each. Use exactly the app directory used for the source run; existing receipts do not fingerprint app files. Outputs include `repair.json`, `repair.html`, `repair.diff`, `patched_app/` and `replay/receipt.html`. FIXED exits 0, NOT_FIXED exits 1; INCONCLUSIVE, REPAIR_REJECTED and ERROR exit 2. Repair measurements (Oct 29, 2026, real Meta Model API) are in the results table. The demo bug variants contain no comments that point at the bug; each differs from `correct` by one line of code (shown in the repair diffs).
 
@@ -108,7 +110,7 @@ python -m plainproof serve --port 8765 --out runs/web
 # Open http://127.0.0.1:8765
 ```
 
-In the UI, choose an app, type a requirement, keep Muse Spark 1.3 selected, uncheck **Offline demo**, enable **Approve generic computer confirmations for this local app only**, and press **Run proof**. Screenshots and steps stream, then **Open receipt** appears. A FAIL also offers **Propose a fix**. Standalone replay uses the CLI; repair invokes replay automatically. `--app-url` can replace `--app-dir` for checks and standalone replays; repair requires `--app-dir`. Defaults are 25 steps and 180 seconds per run.
+In the UI, choose an app, type a requirement, keep Muse Spark 1.3 selected, uncheck **Offline demo**, enable **Approve generic computer confirmations for this local app only**, and press **Run proof**. Screenshots and steps stream, then **Open receipt** appears. A FAIL also offers **Propose a fix**. Standalone replay uses the CLI; repair invokes replay automatically. `--app-url` can replace `--app-dir` for checks and standalone replays; repair requires `--app-dir`. Defaults are 25 steps and 180 seconds per run. Each operator response or replay step can contain up to 64 actions.
 
 ## Tests
 
