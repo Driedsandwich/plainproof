@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from plainproof import replay as replay_module, runner
+from plainproof import agent, replay as replay_module, runner
 from plainproof.runner import Config, run
 
 APP = Path(__file__).resolve().parents[1] / 'demo_app' / 'correct'
@@ -85,6 +85,30 @@ class InterruptTests(unittest.IsolatedAsyncioTestCase):
     async def test_hung_close_does_not_hold_back_a_replay(self):
         result = await self.bounded(replay_module.replay(self.source(), self.config('replay')))
         self.assertEqual(result['stop_reason'], 'model_finished')
+        self.assertTrue((self.root / 'replay' / 'receipt.json').is_file())
+
+    async def test_hung_step_screenshot_does_not_hold_back_a_replay(self):
+        folder = self.source()
+        receipt = json.loads((folder / 'receipt.json').read_text())
+        receipt['steps'] = [{'executed': [{'type': 'wait'}]}]
+        (folder / 'receipt.json').write_text(json.dumps(receipt))
+        config = self.config('replay')
+        config.timeout_s = .1
+        shot = FakeDriver.screenshot
+
+        async def screenshot(driver, name):
+            if name == 'replay':
+                await self.hang()
+            return await shot(driver, name)
+
+        async def batch(*args):
+            await self.hang()
+
+        with patch.object(agent, 'SHOT_GRACE_S', .05, create=True), \
+                patch.object(FakeDriver, 'screenshot', screenshot), \
+                patch.object(replay_module, 'execute_batch', batch):
+            result = await self.bounded(replay_module.replay(folder, config))
+        self.assertEqual(result['stop_reason'], 'timeout')
         self.assertTrue((self.root / 'replay' / 'receipt.json').is_file())
 
     async def interrupt(self, work, name):
