@@ -11,7 +11,7 @@ from .agent import MAX_ACTIONS, Driver, execute_batch, sandbox
 from .common import app_server, redact
 from .planner import validate_plan
 from .receipt import prepare
-from .runner import Config, finish, new_receipt
+from .runner import Config, close_browser, finish, new_receipt
 
 
 async def replay(receipt_dir, config, on_event=None):
@@ -83,9 +83,12 @@ async def replay(receipt_dir, config, on_event=None):
                             with suppress(Exception):
                                 async with asyncio.timeout(2):
                                     await driver.checkpoint('end')
-                        await browser.close()
+                        await close_browser(browser)
     except TimeoutError:
         stop = 'timeout'
+    except asyncio.CancelledError:
+        finish(out, receipt, 'cancelled', started, emit)
+        raise
     except Exception as exc:
         stop = 'error'
         receipt['errors'].append({'type': type(exc).__name__})
