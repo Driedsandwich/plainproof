@@ -7,7 +7,7 @@ import os
 import time
 from pathlib import Path
 from playwright.async_api import async_playwright
-from .agent import Driver, execute_batch, sandbox
+from .agent import MAX_ACTIONS, Driver, execute_batch, sandbox
 from .common import app_server, redact
 from .planner import validate_plan
 from .receipt import prepare
@@ -59,10 +59,15 @@ async def replay(receipt_dir, config, on_event=None):
                                 break
                             # Planned-but-unexecuted actions (including safety stops) never replay.
                             actions = old_step['executed']
-                            step = dict(actions=actions, executed=[], errors=[], pending_safety_checks=[],
+                            step = dict(actions=[], executed=[], errors=[], pending_safety_checks=[],
                                         acknowledgements=[], original_step=index + 1)
                             receipt['steps'].append(step)
                             try:
+                                if len(actions) > MAX_ACTIONS:
+                                    step['action_count'] = len(actions)
+                                    stop = 'max_actions'
+                                    break
+                                step['actions'] = actions
                                 await execute_batch(driver, actions, step)
                             finally:
                                 step['screenshot'], _ = await driver.screenshot('replay')

@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from playwright.async_api import async_playwright
 from . import planner
-from .agent import Driver, operate, sandbox
+from .agent import MAX_ACTIONS, Driver, operate, sandbox
 from .common import PRICES, VIEWPORT, app_server, cost, empty_usage, redact
 from .judge import claim_verdict, evaluate
 from .receipt import prepare, write
@@ -38,7 +38,8 @@ def new_receipt(config, mode='check'):
                 safety_policy={'approve_confirmations': config.approve_confirmations,
                                'only_code': 'computer_action_requires_confirmation',
                                'local_app_only': True},
-                budgets={'max_steps': config.max_steps, 'timeout_s': config.timeout_s})
+                budgets={'max_steps': config.max_steps, 'max_actions_per_step': MAX_ACTIONS,
+                         'timeout_s': config.timeout_s})
 
 
 def finish(out, receipt, stop, started, emit):

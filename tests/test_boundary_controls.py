@@ -1,14 +1,17 @@
 """Boundary regression tests and correct-use controls without a browser."""
+import asyncio
 import importlib.util
 import json
+import os
 import socket
+import stat
 import sys
 import tempfile
 import threading
 import types
 import unittest
 from base64 import b64decode
-from contextlib import closing
+from contextlib import closing, nullcontext
 from http.client import HTTPConnection
 from io import BytesIO
 from pathlib import Path
@@ -33,6 +36,7 @@ from plainproof.common import CONFIRM, app_server
 from plainproof.judge import evaluate
 from plainproof.receipt import write
 from plainproof.repair import repair
+from plainproof.replay import replay
 from plainproof.runner import Config, new_receipt
 from web.server import make_server
 
@@ -45,9 +49,23 @@ PNG = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg'
                 'YGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC')
 TYPE_MARKER = {'type': 'type', 'text': MARKER}
 CLICK = {'type': 'click', 'button': 'left', 'x': 3, 'y': 4}
+ACTION_LIMIT = 64
 TYPING_ERROR = '^Typed text must be the run marker$'
 RUN_CSP = ("sandbox; default-src 'none'; img-src data:; "
            "style-src 'unsafe-inline'; frame-ancestors 'none'")
+
+
+def nonregular_file_info(path):
+    info = path.stat()
+    fstat = os.fstat
+
+    def check(fd):
+        current = fstat(fd)
+        if (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino):
+            return os.stat_result((stat.S_IFIFO, *current[1:]))
+        return current
+
+    return patch('os.fstat', side_effect=check)
 
 
 class InProcessHTTPServer(BaseServer):
@@ -154,7 +172,6 @@ class AppServerTests(LocalHTTPTests):
 
         self.assertEqual((status, body), (200, b'<h1>Boundary check app</h1>'))
 
-
 def end_check(text, kind='text_visible'):
     return {'id': 'check', 'kind': kind, 'text': text, 'when': 'end'}
 
@@ -257,11 +274,26 @@ class Page:
         self.url = ENTRY_URL
         self.mouse = Mouse(self, next_url)
         self.keyboard = Keyboard()
+        self.main_frame = self
+        self.listeners = {}
+
+    def on(self, name, handler):
+        self.listeners.setdefault(name, []).append(handler)
+
+    def remove_listener(self, name, handler):
+        self.listeners[name].remove(handler)
+
+    async def reload(self, **kwargs):
+        pass
 
     async def evaluate(self, script, arg=None):
         return arg in self.keyboard.typed
 
     async def screenshot(self, path=None, full_page=False):
+        if path is not None:
+            file = Path(path)
+            if file.parent.is_dir():
+                file.write_bytes(PNG)
         return PNG
 
     def is_closed(self):
@@ -360,6 +392,88 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(record['executed'], [CLICK, TYPE_MARKER])
         self.assertEqual(page.keyboard.typed, [MARKER])
 
+    async def test_approval_remembers_main_frame_navigation(self):
+        driver, _ = self.make_driver()
+        page = driver.page
+
+        async def click(*args, **kwargs):
+            # The event reports navigation independently of the current page URL.
+            with patch.object(page, 'main_frame', types.SimpleNamespace(url=NEXT_URL)):
+                for notify in page.listeners.get('framenavigated', []):
+                    notify(page.main_frame)
+
+        record = {'executed': []}
+        with patch.object(page.mouse, 'click', click):
+            await execute_batch(driver, [CLICK, TYPE_MARKER], record, confirmed=True)
+
+        self.assertEqual(record['executed'], [CLICK])
+        self.assertIn('left the approved page', record['interrupted'])
+        self.assertEqual(page.listeners['framenavigated'], [])
+
+    async def test_approval_keeps_fragment_navigation_and_subframes_in_scope(self):
+        driver, _ = self.make_driver()
+        page = driver.page
+
+        async def click(*args, **kwargs):
+            page.url = ENTRY_URL + '#details'
+            for notify in page.listeners.get('framenavigated', []):
+                notify(page.main_frame)
+                notify(types.SimpleNamespace(url=NEXT_URL))
+
+        record = {'executed': []}
+        with patch.object(page.mouse, 'click', click):
+            await execute_batch(driver, [CLICK, TYPE_MARKER], record, confirmed=True)
+
+        self.assertEqual(record['executed'], [CLICK, TYPE_MARKER])
+        self.assertNotIn('interrupted', record)
+
+    async def operator_actions(self, counts):
+        driver, config = self.make_driver()
+        create = AsyncMock(side_effect=[
+            {'id': 'r1', 'output': [
+                {'type': 'computer_call', 'call_id': f'c{i}', 'actions': [CLICK] * count}
+                for i, count in enumerate(counts)]},
+            {'id': 'r2', 'output': [{
+                'type': 'message', 'content': [{'type': 'output_text', 'text': 'Done'}],
+            }]},
+        ])
+        stop = await operate(create, driver, 'Use the app.', PNG, driver.receipt, config)
+        return stop, driver.receipt['steps'][0]['executed']
+
+    async def test_operator_caps_total_actions_per_response(self):
+        self.assertEqual(await self.operator_actions([ACTION_LIMIT, 1]), ('max_actions', []))
+
+    async def test_operator_accepts_actions_at_response_limit(self):
+        self.assertEqual(await self.operator_actions([ACTION_LIMIT - 1, 1]),
+                         ('model_finished', [CLICK] * ACTION_LIMIT))
+
+    async def replay_actions(self, counts):
+        driver, config = self.make_driver()
+        source = Path(config.out) / 'source'
+        source.mkdir()
+        config.out = str(Path(config.out) / 'replay')
+        original = new_receipt(config)
+        original.update(verdict='PASS', stop_reason='model_finished',
+                        resolved_plan={'agent_task': 'Read the heading.', 'checks': [end_check('Ready')]},
+                        steps=[{'executed': [CLICK] * count} for count in counts])
+        (source / 'receipt.json').write_text(json.dumps(original), encoding='utf-8')
+        browser = types.SimpleNamespace(close=AsyncMock())
+        with (patch('plainproof.replay.app_server', return_value=nullcontext(ENTRY_URL)),
+              patch('plainproof.replay.async_playwright', return_value=nullcontext()),
+              patch('plainproof.replay.sandbox', return_value=(browser, driver.page)),
+              patch.object(driver.page, 'evaluate', return_value='Ready')):
+            return await replay(source, config)
+
+    async def test_replay_caps_actions_per_receipt_step(self):
+        result = await self.replay_actions([1, ACTION_LIMIT + 1, 1])
+        self.assertEqual((result['stop_reason'], result['verdict']), ('max_actions', 'INCONCLUSIVE'))
+        self.assertEqual([s['executed'] for s in result['steps']], [[CLICK], []])
+
+    async def test_replay_accepts_actions_at_step_limit(self):
+        result = await self.replay_actions([ACTION_LIMIT, 1])
+        self.assertEqual((result['stop_reason'], result['verdict']), ('model_finished', 'PASS'))
+        self.assertEqual([len(s['executed']) for s in result['steps']], [ACTION_LIMIT, 1])
+
 
 class Fixer:
     async def propose(self, context, png, app_dir, out, record):
@@ -414,6 +528,71 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['verdict'], 'REPAIR_REJECTED')
         self.assertIn('--max-steps', result['reason'])
         replay.assert_not_awaited()
+
+    async def test_repair_checks_the_action_limit_before_proposing(self):
+        source, config = self.make_source(1)
+        path = source / 'receipt.json'
+        original = json.loads(path.read_text(encoding='utf-8'))
+        original['steps'][0]['executed'] = [CLICK] * (ACTION_LIMIT + 1)
+        path.write_text(json.dumps(original), encoding='utf-8')
+        fixer = Fixer()
+        with (patch.object(fixer, 'propose', wraps=fixer.propose) as propose,
+              patch('plainproof.repair.replay', return_value={'verdict': 'PASS', 'checkpoints': []})):
+            result = await repair(source, config, fixer_impl=fixer)
+
+        self.assertEqual(result['verdict'], 'REPAIR_REJECTED')
+        self.assertIn('action limit', result['reason'])
+        propose.assert_not_awaited()
+
+    async def test_repair_passes_the_remaining_time_to_each_stage(self):
+        source, config = self.make_source(1)
+        async def replay_with_work(receipt_dir, replay_config):
+            await asyncio.sleep(.01)
+            return {'verdict': 'PASS', 'checkpoints': []}
+
+        with (patch('plainproof.repair.asyncio.timeout', wraps=asyncio.timeout) as propose_budget,
+              patch('plainproof.repair.replay', side_effect=replay_with_work) as replay,
+              patch('plainproof.repair.run', return_value={'verdict': 'PASS'}) as run):
+            result = await repair(source, config, fixer_impl=Fixer(), fresh_check=True)
+
+        propose_time = propose_budget.call_args.args[0]
+        replay_time = replay.await_args.args[1].timeout_s
+        fresh_time = run.await_args.args[0].timeout_s
+        self.assertTrue(0 < fresh_time < replay_time < propose_time < config.timeout_s,
+                        (fresh_time, replay_time, propose_time, config.timeout_s))
+        self.assertEqual((result['verdict'], result['fresh_check_verdict']), ('FIXED', 'PASS'))
+
+    async def test_repair_deadline_bounds_replay(self):
+        source, config = self.make_source(1)
+        config.timeout_s = .15
+
+        async def replay_with_work(receipt_dir, replay_config):
+            await asyncio.sleep(.25)
+            return {'verdict': 'PASS', 'checkpoints': []}
+
+        with (patch('plainproof.repair.replay', side_effect=replay_with_work) as replay,
+              patch('plainproof.repair.run', return_value={'verdict': 'PASS'}) as run):
+            result = await repair(source, config, fixer_impl=Fixer(), fresh_check=True)
+
+        replay.assert_awaited_once()
+        self.assertEqual((result['verdict'], result['reason']), ('ERROR', 'Repair time budget exhausted'))
+        run.assert_not_awaited()
+
+    async def test_repair_deadline_bounds_optional_fresh_check(self):
+        source, config = self.make_source(1)
+        config.timeout_s = .15
+
+        async def check_with_work(fresh_config):
+            await asyncio.sleep(.25)
+            return {'verdict': 'PASS'}
+
+        with (patch('plainproof.repair.replay', return_value={'verdict': 'PASS', 'checkpoints': []}),
+              patch('plainproof.repair.run', side_effect=check_with_work) as fresh):
+            result = await repair(source, config, fixer_impl=Fixer(), fresh_check=True)
+
+        fresh.assert_awaited_once()
+        self.assertEqual((result['verdict'], result['fresh_check_verdict']), ('FIXED', 'ERROR'))
+        self.assertEqual(result['fresh_check_result']['error'], 'TimeoutError')
 
 
 class WebServerTests(LocalHTTPTests):
