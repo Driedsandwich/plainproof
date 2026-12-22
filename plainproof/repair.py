@@ -170,6 +170,8 @@ def write_report(out, record, diff):
         links += f' · <a href="{esc(data["replay_receipt"])}">Replay receipt</a>'
     if data.get('fresh_check_receipt'):
         links += f' · <a href="{esc(data["fresh_check_receipt"])}">Fresh check: {esc(data["fresh_check_verdict"])}</a>'
+    elif data.get('fresh_check_verdict'):
+        links += f' · Fresh check: {esc(data["fresh_check_verdict"])}'
     page = f'''<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plainproof repair · {esc(data['verdict'])}</title><style>
