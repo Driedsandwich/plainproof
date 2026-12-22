@@ -12,6 +12,8 @@ from .common import PRICES, VIEWPORT, app_server, cost, empty_usage, redact
 from .judge import claim_verdict, evaluate
 from .receipt import prepare, write
 
+CLOSE_GRACE_S = 5
+
 
 @dataclass
 class Config:
@@ -63,6 +65,13 @@ def finish(out, receipt, stop, started, emit):
     result = write(out, receipt)
     emit({'type': 'done', 'verdict': result['verdict'], 'receipt': 'receipt.html'})
     return result
+
+
+async def close_browser(browser):
+    """Close within a bounded grace; a hung browser must not hold back the receipt."""
+    with suppress(TimeoutError):
+        async with asyncio.timeout(CLOSE_GRACE_S):
+            await browser.close()
 
 
 async def run(config, on_event=None, planner_create=None, operator_factory=None):
@@ -122,9 +131,13 @@ async def run(config, on_event=None, planner_create=None, operator_factory=None)
                             with suppress(Exception):
                                 async with asyncio.timeout(2):
                                     await driver.checkpoint('end')
-                        await browser.close()
+                        await close_browser(browser)
     except TimeoutError:
         stop = 'timeout'
+    except asyncio.CancelledError:
+        # Ctrl-C or a caller's deadline: keep the evidence collected so far, then stop.
+        finish(out, receipt, 'cancelled', started, emit)
+        raise
     except Exception as exc:
         stop = 'error'
         # Exception bodies can contain credentials, request bodies, or data URLs.

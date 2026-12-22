@@ -123,7 +123,7 @@ python day1_minimal/test_offline.py
 
 The main suite forbids construction of a real API client in integration tests and includes the no-op delete regression, normal add-then-delete, replay guard checks, both demo repairs, rejected/ineffective repairs, original-file integrity, CLI exit codes and the rendered web repair flow. The automated suite tests the Muse Code adapter with a fake local executable (flags, usage parsing, file audits); the real Muse Code runs are in the results table. The archived day-1 suite is separate. Mock plans recognize a few demo scenarios; they do not demonstrate general model ability. Set `PLAINPROOF_TEST_OUT` to put the main suite's artifacts outside `test-artifacts/` (the selected directory is replaced on each run).
 
-Run the boundary scripts with `for t in tests/test_boundary_*.py; do python -m tests.$(basename $t .py) || break; done` and the unittest modules with `python -m unittest tests.test_boundary_controls tests.test_boundary_root_and_actions tests.test_boundary_presses`. These tests need no browser, and some scripts need loopback sockets.
+Run the boundary scripts with `for t in tests/test_boundary_*.py; do python -m tests.$(basename $t .py) || break; done` and the unittest modules with `python -m unittest tests.test_boundary_controls tests.test_boundary_root_and_actions tests.test_boundary_presses tests.test_boundary_interrupt`. These tests need no browser, and some scripts need loopback sockets.
 
 ## Limits and account observations
 
