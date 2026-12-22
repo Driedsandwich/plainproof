@@ -410,6 +410,43 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('left the approved page', record['interrupted'])
         self.assertEqual(page.listeners['framenavigated'], [])
 
+    async def test_approval_ends_for_the_rest_of_a_response(self):
+        for first_checks in ([{'code': CONFIRM}], []):
+            with self.subTest(first_call_confirmed=bool(first_checks)):
+                driver, config = self.make_driver()
+                page = driver.page
+
+                async def click(*args, **kwargs):
+                    # Leave the entry page and return before the action ends.
+                    with patch.object(page, 'main_frame', types.SimpleNamespace(url=NEXT_URL)):
+                        for notify in list(page.listeners.get('framenavigated', [])):
+                            notify(page.main_frame)
+
+                create = AsyncMock(return_value={'id': 'r1', 'output': [
+                    {'type': 'computer_call', 'call_id': 'c1', 'actions': [CLICK],
+                     'pending_safety_checks': first_checks},
+                    {'type': 'computer_call', 'call_id': 'c2', 'actions': [TYPE_MARKER],
+                     'pending_safety_checks': [{'code': CONFIRM}]},
+                ]})
+                with patch.object(page.mouse, 'click', click):
+                    reason = await operate(create, driver, 'Use the app.', PNG, driver.receipt, config)
+
+                self.assertEqual(reason, 'safety_check')
+                self.assertEqual(driver.receipt['steps'][0]['executed'], [CLICK])
+                self.assertEqual(page.listeners['framenavigated'], [])
+
+    async def test_approval_covers_every_call_of_a_response_on_the_entry_page(self):
+        driver, config = self.make_driver()
+        call = {'type': 'computer_call', 'pending_safety_checks': [{'code': CONFIRM}]}
+        create = AsyncMock(side_effect=[
+            {'id': 'r1', 'output': [{**call, 'call_id': 'c1', 'actions': [CLICK]},
+                                    {**call, 'call_id': 'c2', 'actions': [TYPE_MARKER]}]},
+            {'id': 'r2', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'Done'}]}]},
+        ])
+
+        self.assertEqual(await operate(create, driver, 'Use the app.', PNG, driver.receipt, config), 'model_finished')
+        self.assertEqual(driver.receipt['steps'][0]['executed'], [CLICK, TYPE_MARKER])
+
     async def test_approval_keeps_fragment_navigation_and_subframes_in_scope(self):
         driver, _ = self.make_driver()
         page = driver.page

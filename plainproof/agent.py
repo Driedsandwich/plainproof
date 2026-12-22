@@ -28,6 +28,7 @@ class Driver:
         self.allowed_pages = {url, url + 'index.html'} if url.endswith('/') else {url}
         self.shot_number = 0
         self.modal_changed = False
+        self.left_approved_page = False
 
     def assert_location(self):
         if origin(self.page.url) != self.allowed_origin:
@@ -110,19 +111,19 @@ class Driver:
 async def execute_batch(driver, actions, record, confirmed=False):
     driver.modal_changed = False
     page = driver.page
-    approved_page = urldefrag(page.url).url if confirmed and driver.can_confirm() else None
-    left_approved_page = False
+    approved_page = urldefrag(page.url).url if driver.can_confirm() else None
+    # An earlier call can also leave the page before a later call that needs approval.
+    watch = confirmed or bool(record.get('pending_safety_checks'))
 
     def navigated(frame):
-        nonlocal left_approved_page
         if frame == page.main_frame and urldefrag(frame.url).url != approved_page:
-            left_approved_page = True
+            driver.left_approved_page = True
 
-    if confirmed:
+    if watch:
         page.on('framenavigated', navigated)
     try:
         for action in actions:
-            if confirmed and (left_approved_page or urldefrag(page.url).url != approved_page):
+            if confirmed and (driver.left_approved_page or urldefrag(page.url).url != approved_page):
                 record['interrupted'] = 'left the approved page; remaining actions skipped'
                 break
             await driver.execute(action)
@@ -131,7 +132,7 @@ async def execute_batch(driver, actions, record, confirmed=False):
                 record['interrupted'] = 'dialog dismissed; remaining actions skipped'
                 break
     finally:
-        if confirmed:
+        if watch:
             page.remove_listener('framenavigated', navigated)
         driver.assert_location()
         seen = await driver.page.evaluate('(marker) => document.body.innerText.includes(marker)',
@@ -175,10 +176,11 @@ async def operate(create, driver, task, png, receipt, config):
             if steps >= config.max_steps:
                 return 'max_steps'
             steps += 1
+            driver.left_approved_page = False
             # Acknowledge only checks for an accepted batch, preserve the full objects.
             for call in calls:
                 checks = call.get('pending_safety_checks') or []
-                if checks and not driver.can_confirm():
+                if checks and (driver.left_approved_page or not driver.can_confirm()):
                     return 'safety_check'
                 record['acknowledgements'].extend(checks)
                 await execute_batch(driver, call['actions'], record, confirmed=bool(checks))
