@@ -1,5 +1,7 @@
 """Computer-tool protocol and screenshot driver, generalized from the supplied harness."""
 import asyncio
+from contextlib import suppress
+import sys
 from urllib.parse import urldefrag
 from .common import CONFIRM, account, as_dict, image_url, is_local, origin, output_text
 
@@ -19,6 +21,7 @@ NAMED = {key.upper(): key for key in (
     *(f'F{i}' for i in range(1, 13)),
 )}
 MAX_ACTIONS = 64
+SHOT_GRACE_S = 5
 
 
 class Driver:
@@ -194,9 +197,18 @@ async def operate(create, driver, task, png, receipt, config):
             raise
         finally:
             if 'screenshot' not in record and not driver.page.is_closed():
-                name, _ = await driver.screenshot('stopped')
-                record['screenshot'] = name
+                await stopping_shot(driver, 'stopped', record)
             driver.emit({'type': 'step', 'step': record})
+
+
+async def stopping_shot(driver, label, record):
+    """Take a step's last screenshot. On an error or timeout it gets a short grace, so a hung page cannot hold back the receipt."""
+    if sys.exc_info()[0] is None:
+        record['screenshot'], _ = await driver.screenshot(label)
+        return
+    with suppress(TimeoutError):
+        async with asyncio.timeout(SHOT_GRACE_S):
+            record['screenshot'], _ = await driver.screenshot(label)
 
 
 async def sandbox(pw, url, viewport):

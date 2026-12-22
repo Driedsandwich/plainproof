@@ -7,7 +7,7 @@ import os
 import time
 from pathlib import Path
 from playwright.async_api import async_playwright
-from .agent import MAX_ACTIONS, Driver, execute_batch, sandbox
+from .agent import MAX_ACTIONS, Driver, execute_batch, sandbox, stopping_shot
 from .common import app_server, redact
 from .planner import validate_plan
 from .receipt import prepare
@@ -70,7 +70,7 @@ async def replay(receipt_dir, config, on_event=None):
                                 step['actions'] = actions
                                 await execute_batch(driver, actions, step)
                             finally:
-                                step['screenshot'], _ = await driver.screenshot('replay')
+                                await stopping_shot(driver, 'replay', step)
                                 emit({'type': 'step', 'step': step})
                         await driver.checkpoint('end')
                         if stop == 'model_finished':
