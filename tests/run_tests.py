@@ -191,6 +191,7 @@ async def suite():
     with patch('openai.AsyncOpenAI', side_effect=AssertionError('Real model calls forbidden')):
         await repair_suite()
         await asyncio.to_thread(web_smoke)
+        await frozen_page()
         await receipt_browser()
         await web_browser()
     cli_args = [sys.executable, '-m', 'plainproof', 'check', '--app-dir', str(ROOT / 'demo_app/bug_reload'),
@@ -548,6 +549,34 @@ def web_smoke():
     finally:
         server.shutdown(); server.server_close(); thread.join()
     print('PASS loopback web UI: FAIL -> repair -> FIXED; SSE, receipt links, shared job lock, invalid sources, Host/Origin guards')
+
+
+async def frozen_page():
+    """A click that never returns must not hold back the replay receipt, on a timeout or a cancel."""
+    app = OUT / 'frozen-app'
+    app.mkdir(parents=True)
+    (app / 'index.html').write_text('<!doctype html><title>t</title><button onclick="while(true){}" '
+                                    'style="position:absolute;left:0;top:0;width:300px;height:300px">Freeze</button>')
+    original = json.loads((OUT / 'reload-correct' / 'receipt.json').read_text())
+    original['steps'] = [{'executed': [{'type': 'click', 'x': 50, 'y': 50, 'button': 'left'}]}]
+    source = OUT / 'frozen-source'
+    source.mkdir()
+    (source / 'receipt.json').write_text(json.dumps(original))
+
+    def settings(name, seconds):
+        return Config(out=str(OUT / name), app_dir=str(app), requirement=RELOAD, mock=True, timeout_s=seconds)
+    result = await asyncio.wait_for(replay(source, settings('frozen-timeout', 5)), 45)
+    assert result['stop_reason'] == 'timeout' and result['verdict'] == 'INCONCLUSIVE', result
+    task = asyncio.create_task(replay(source, settings('frozen-cancel', 60)))
+    await asyncio.sleep(4)
+    task.cancel()
+    try:
+        await asyncio.wait_for(task, 45)
+        raise AssertionError('the cancel was swallowed')
+    except asyncio.CancelledError:
+        pass
+    assert json.loads((OUT / 'frozen-cancel' / 'receipt.json').read_text())['stop_reason'] == 'cancelled'
+    print('PASS frozen page: timeout and cancel both leave an INCONCLUSIVE receipt')
 
 
 async def receipt_browser():

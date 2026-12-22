@@ -104,7 +104,7 @@ class InterruptTests(unittest.IsolatedAsyncioTestCase):
         async def batch(*args):
             await self.hang()
 
-        with patch.object(agent, 'SHOT_GRACE_S', .05, create=True), \
+        with patch.object(agent, 'SETTLE_GRACE_S', .05, create=True), \
                 patch.object(FakeDriver, 'screenshot', screenshot), \
                 patch.object(replay_module, 'execute_batch', batch):
             result = await self.bounded(replay_module.replay(folder, config))

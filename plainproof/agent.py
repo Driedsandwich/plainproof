@@ -21,7 +21,7 @@ NAMED = {key.upper(): key for key in (
     *(f'F{i}' for i in range(1, 13)),
 )}
 MAX_ACTIONS = 64
-SHOT_GRACE_S = 5
+SETTLE_GRACE_S = 5
 
 
 class Driver:
@@ -111,6 +111,19 @@ class Driver:
         self.assert_location()
 
 
+async def settle(work):
+    """Finish a step's last look at the page.
+
+    After an error, a timeout or a cancel it gets a short grace, and its own failure
+    does not replace the reason the step stopped: a hung page cannot hold back the receipt.
+    """
+    if sys.exc_info()[0] is None:
+        return await work
+    with suppress(Exception):
+        async with asyncio.timeout(SETTLE_GRACE_S):
+            return await work
+
+
 async def execute_batch(driver, actions, record, confirmed=False):
     driver.modal_changed = False
     page = driver.page
@@ -138,10 +151,10 @@ async def execute_batch(driver, actions, record, confirmed=False):
         if watch:
             page.remove_listener('framenavigated', navigated)
         driver.assert_location()
-        seen = await driver.page.evaluate('(marker) => document.body.innerText.includes(marker)',
-                                          driver.receipt['marker'])
+        seen = await settle(driver.page.evaluate('(marker) => document.body.innerText.includes(marker)',
+                                                 driver.receipt['marker']))
         # A response can contain several batches; preserve any earlier sighting.
-        record['marker_seen'] = record.get('marker_seen', False) or seen
+        record['marker_seen'] = record.get('marker_seen', False) or bool(seen)
 
 
 async def operate(create, driver, task, png, receipt, config):
@@ -202,13 +215,9 @@ async def operate(create, driver, task, png, receipt, config):
 
 
 async def stopping_shot(driver, label, record):
-    """Take a step's last screenshot. On an error or timeout it gets a short grace, so a hung page cannot hold back the receipt."""
-    if sys.exc_info()[0] is None:
-        record['screenshot'], _ = await driver.screenshot(label)
-        return
-    with suppress(TimeoutError):
-        async with asyncio.timeout(SHOT_GRACE_S):
-            record['screenshot'], _ = await driver.screenshot(label)
+    shot = await settle(driver.screenshot(label))
+    if shot:
+        record['screenshot'] = shot[0]
 
 
 async def sandbox(pw, url, viewport):
