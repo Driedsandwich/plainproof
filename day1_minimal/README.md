@@ -7,9 +7,9 @@ Python 3.12+; the only runtime packages are `openai` and `playwright`:
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r ../requirements.txt
 python -m playwright install chromium
-python tests/test_offline.py
+python test_offline.py
 python plainproof_min.py --mock --variant buggy --out runs/my-buggy
 python plainproof_min.py --mock --variant fixed --out runs/my-fixed
 ```
