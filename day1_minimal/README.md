@@ -1,6 +1,6 @@
 # Plainproof minimal harness
 
-Measures one requirement: a newly added to-do survives a page reload. The model operates from screenshots; Python reads the DOM and decides the verdict. Prepared for the Oct 27–Nov 4, 2026 Meta hackathon. **Only offline mocks were run; this does not measure Muse Wonder's actual performance yet.**
+Measures one requirement: a newly added to-do survives a page reload. The model operates from screenshots; Python reads the DOM and decides the verdict. Prepared for the Oct 27–Nov 4, 2026 Meta hackathon. **The verification output below comes from offline mocks only. The main [README](../README.md#measured-results) reports times and costs of real Oct 27, 2026 runs that include this harness; none of this measures Muse Wonder's performance.**
 
 Python 3.12+; the only runtime packages are `openai` and `playwright`:
 
@@ -19,10 +19,12 @@ On Linux, missing browser libraries/fonts normally need `python -m playwright in
 A real run uses an already-set `MODEL_API_KEY` environment variable:
 
 ```bash
-python plainproof_min.py --variant fixed --out runs/live-fixed --max-steps 25 --timeout-s 600
+python plainproof_min.py --variant fixed --out runs/live-fixed --model muse-spark-1.3 --approve-confirmations --max-steps 25 --timeout-s 600
 ```
 
-The key is never printed or saved. API exceptions are logged by class only. Mock runs neither require a key nor construct an API client. `--mock-scenario safety` and `--mock-scenario never_reload` select the two negative control scripts. Each run needs a fresh output directory.
+On the author's account on Oct 27, 2026, the default `muse-wonder-1.0` returned HTTP 400 for the computer tool, so this example selects `muse-spark-1.3`. `--approve-confirmations` acknowledges only the generic computer confirmation, and only on the local app page.
+
+The key is never printed or saved. API exceptions are logged by class and the first 300 characters of the message. Mock runs neither require a key nor construct an API client. `--mock-scenario safety` and `--mock-scenario never_reload` select the two negative control scripts. Each run needs a fresh output directory.
 
 The variants differ **only at line 39** of `app/fixed/index.html` and `app/buggy/index.html`:
 
@@ -35,7 +37,7 @@ The variants differ **only at line 39** of `app/fixed/index.html` and `app/buggy
 
 Both load saved items identically at line 26. The form's submit handler supports Add and Enter. Each run gets a fresh browser context, loopback HTTP origin, and unique `check-…` marker. Chromium is Playwright's own headless browser; screenshots are viewport-only, 1024×768 at scale 1. Browser requests are restricted to the app page, popups closed, and dialogs dismissed. DOM coordinates are supplied only to the mock; the real model receives images and the task.
 
-Verdicts require a model-requested reload **after Python observed the marker in the list**. A missing addition or qualifying reload gives INCONCLUSIVE. Otherwise, absence after any subsequent reload gives FAIL; persistence through those reloads gives PASS. On a final assistant message, Python also reloads and audits once; this audit cannot substitute for the model's reload. Safety checks stop immediately with `stopped_safety_check`, without actions, acknowledgement, or an audit. Budget stops retain existing evidence. The model's prose never controls these rules.
+Verdicts require a model-requested reload **after Python observed the marker in the list**. A missing addition or qualifying reload gives INCONCLUSIVE. Otherwise, absence after any subsequent reload gives FAIL; persistence through those reloads gives PASS. On a final assistant message, Python also reloads and audits once; this audit cannot substitute for the model's reload. A safety check stops the run immediately with `stopped_safety_check`, without actions, acknowledgement, or an audit, unless it is the generic confirmation and `--approve-confirmations` is set. Budget stops retain existing evidence. The model's prose never controls these rules.
 
 Each output directory contains:
 
@@ -47,14 +49,14 @@ Each output directory contains:
 
 Official references were read on 2026-10-27:
 
-- [Computer use](https://dev.meta.ai/docs/computer-use.md), **Enable the computer tool**: “The computer tool takes only a `type`”. **Run the loop**: “Chain turns with `previous_response_id` so the server keeps conversation state”. **Set a strict system prompt**: “Do not guess hidden UI state”. The harness uses `instructions`, `tools=[{"type":"computer"}]`, ordered `actions`, and matching `computer_call_output.call_id` with a fresh `computer_screenshot` data URL. It stops each failing batch early and records pending checks without acknowledging them. Default server-managed storage supports chaining.
+- [Computer use](https://dev.meta.ai/docs/computer-use.md), **Enable the computer tool**: “The computer tool takes only a `type`”. **Run the loop**: “Chain turns with `previous_response_id` so the server keeps conversation state”. **Set a strict system prompt**: “Do not guess hidden UI state”. The harness uses `instructions`, `tools=[{"type":"computer"}]`, ordered `actions`, and matching `computer_call_output.call_id` with a fresh `computer_screenshot` data URL. It stops each failing batch early and records pending checks; it acknowledges only the generic confirmation, and only with `--approve-confirmations`. Default server-managed storage supports chaining.
 - [Cookbook](https://dev.meta.ai/docs/cookbook/computer-use.md), **Prompting tips**: “Give a goal, not a script.” The live prompt states a goal and allowed reload keys; only the offline fake follows a script.
-- [Pricing](https://dev.meta.ai/docs/pricing-rate-limits.md), **Model pricing → Muse Wonder**: “Cached input | $0.20”, “Input | $4.00”, “Output | $20.00”, per million tokens in Standard mode. Every response contributes to usage, including safety/final turns. USD = `((input-cached)*4 + cached*0.20 + output*20)/1_000_000`; mock usage/cost is zero.
+- [Pricing](https://dev.meta.ai/docs/pricing-rate-limits.md), **Model pricing → Muse Wonder**: “Cached input | $0.20”, “Input | $4.00”, “Output | $20.00”, per million tokens in Standard mode. Every response contributes to usage, including safety/final turns. USD = `((input-cached)*4 + cached*0.20 + output*20)/1_000_000` for Wonder; for `muse-spark-1.3` the script uses 1.25, 0.15 and 4.25; mock usage/cost is zero.
 - [Prompt caching](https://dev.meta.ai/docs/prompt-caching.md), **See what was cached**: cached tokens are a “subset of your input tokens”. This section and [Responses → Retrieving a response](https://dev.meta.ai/docs/protocols/responses.md) establish `usage.input_tokens_details.cached_tokens`, `input_tokens`, and `output_tokens`.
 
-Uncertainties checked rather than assumed: **Read and execute actions** lists key strings but no exhaustive aliases or wait duration. The driver accepts Playwright key names plus common Ctrl/Cmd aliases, maps F5/Ctrl+R/Cmd+R to `page.reload()`, and waits 250 ms for `wait`; no undocumented API fields are sent. Mouse `wheel` maps to middle-click and back/forward to browser history. The cookbook uses Spark/OpenCode/Cua, rather than the native Wonder Responses protocol; the computer-use guide supplies that protocol. Missing usage fields count as zero, so incomplete accounting can underestimate cost. Live service/account compatibility remains untested.
+Uncertainties checked rather than assumed: **Read and execute actions** lists key strings but no exhaustive aliases or wait duration. The driver accepts Playwright key names plus common Ctrl/Cmd aliases, maps F5/Ctrl+R/Cmd+R to `page.reload()`, and waits 250 ms for `wait`; no undocumented API fields are sent. Mouse `wheel` maps to middle-click and back/forward to browser history. The cookbook uses Spark/OpenCode/Cua, rather than the native Wonder Responses protocol; the computer-use guide supplies that protocol. Missing usage fields count as zero, so incomplete accounting can underestimate cost. In a later live check (Oct 27, 2026), the computer tool returned HTTP 400 for `muse-wonder-1.0` on the author's account, while `muse-spark-1.3` accepted it.
 
-Offline verification output (Python 3.14.4; pinned packages in `requirements.txt`; Chromium installed with Playwright):
+Offline verification output from an earlier version with 11 tests, run as `tests/test_offline.py` (the file is now `test_offline.py` and defines 14 tests; run it to see current output). Python 3.14.4; pinned packages in `../requirements.txt`; Chromium installed with Playwright:
 
 ```text
 $ python tests/test_offline.py

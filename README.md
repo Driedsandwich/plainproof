@@ -34,7 +34,7 @@ Each run uses a sandboxed headless browser with a fresh context. Browser HTTP(S)
 
 ## Measured results
 
-Measured results below are real Meta Model API runs. The check rows are from **Oct 27, 2026** and use **muse-spark-1.3 as planner and operator**, with **generic confirmations acknowledged**. The repair rows are from Oct 29 and Nov 1, 2026 (Japan time) and use the fixer named in the row; their acceptance replay makes no model calls. The check rows (Oct 27) were taken before the marker guard was added; the repair rows were taken after it, and their replays include the guard. See the limits below for how the guard was checked on a check run.
+Measured results below are real Meta Model API runs; their receipts are not included in this repository (`runs/` is git-ignored). The check rows are from **Oct 27, 2026** and use **muse-spark-1.3 as planner and operator**, with **generic confirmations acknowledged**. The repair rows are from Oct 29 and Nov 1, 2026 (Japan time) and use the fixer named in the row; their acceptance replay makes no model calls. The check rows (Oct 27) were taken before the marker guard was added; the repair rows were taken after it, and their replays include the guard. See the limits below for how the guard was checked on a check run.
 
 | Requirement | App variant | Verdict | Time | Cost |
 | --- | --- | --- | --- | --- |
