@@ -189,6 +189,7 @@ async def suite():
                 await browser.close()
     print('PASS foreign-origin requests blocked; confirmations restricted to exact local app pages')
     with patch('openai.AsyncOpenAI', side_effect=AssertionError('Real model calls forbidden')):
+        await interrupted_repair()
         await repair_suite()
         await asyncio.to_thread(web_smoke)
         await frozen_page()
@@ -241,6 +242,45 @@ class ReplyFixer:
 
     async def propose(self, context, png, app_dir, out, record):
         return copy.deepcopy(self.proposal)
+
+
+async def interrupted_repair():
+    app = OUT / 'double-submit'
+    app.mkdir()
+    (app / 'index.html').write_text("""<!doctype html><body><script>
+    document.body.innerText = localStorage.orders || '';
+    document.onkeydown = event => {
+        if (event.key === 'Enter') {
+            localStorage.orders = document.body.innerText += 'order';
+        }
+    };
+    </script>""")
+    task = 'Press Enter twice. Only one order should be saved.'
+    check = dict(id='orders', kind='text_count', text='order', count=1, when='end')
+
+    async def planner(**request):
+        plan = dict(agent_task=task, checks=[check])
+        return dict(output=[dict(type='message', content=[dict(type='output_text', text=json.dumps(plan))])])
+
+    class Operator:
+        async def create(self, **request):
+            if 'previous_response_id' in request:
+                return dict(id='done', output=[dict(type='message', content=[dict(type='output_text', text='Done')])])
+            actions = [dict(type='keypress', keys=['Enter'])] * 2
+            return dict(id='keys', output=[dict(type='computer_call', call_id='keys', actions=actions)])
+
+    conf = Config(out=str(OUT / 'double-submit-source'), app_dir=str(app), requirement=task, mock=True)
+    original = await run(conf, planner_create=planner, operator_factory=lambda *_: Operator())
+    assert original['verdict'] == 'FAIL' and len(original['steps'][0]['executed']) == 2
+    proposal = dict(diagnosis='Add confirmation', risk='Test only', edits=[
+        dict(path='index.html', find="'order';", replace="'order'; alert('Saved');")])
+    out = OUT / 'double-submit-repair'
+    result = await repair(conf.out, Config(out=str(out), app_dir=str(app), mock=True), fixer_impl=ReplyFixer(proposal))
+    receipt = json.loads((out / 'replay/receipt.json').read_text())
+    assert len(receipt['steps'][0]['executed']) == 1 and 'dialog' in receipt['steps'][0]['interrupted']
+    assert result['verdict'] == 'INCONCLUSIVE', result['verdict']
+    assert receipt['verdict_reason'] == 'replay_interrupted'
+    print('PASS repair cannot accept a replay that skipped the second submit')
 
 
 async def repair_suite():
@@ -661,6 +701,14 @@ async def web_browser():
             try:
                 page = await browser.new_page(viewport={'width': 1280, 'height': 1000})
                 await page.goto(f'http://127.0.0.1:{server.server_port}')
+                await page.locator('#variant').select_option('correct')
+                await page.locator('#run').click()
+                await page.wait_for_function("document.getElementById('status').textContent === 'PASS'")
+                await page.locator('#requirement').fill('   ')
+                await page.locator('#run').click()
+                await page.wait_for_function("document.getElementById('status').textContent === 'Invalid run request'")
+                assert not await page.locator('#receipt').is_visible()
+                assert not await page.locator('#screen').is_visible()
                 await page.locator('#variant').select_option('bug_counter')
                 await page.locator('#run').click()
                 await page.wait_for_function("document.getElementById('status').textContent === 'FAIL'")

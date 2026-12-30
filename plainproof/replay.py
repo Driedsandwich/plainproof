@@ -69,6 +69,9 @@ async def replay(receipt_dir, config, on_event=None):
                                     break
                                 step['actions'] = actions
                                 await execute_batch(driver, actions, step)
+                                if stop == 'model_finished' and step['executed'] != actions:
+                                    stop = 'replay_interrupted'
+                                    break
                             finally:
                                 await stopping_shot(driver, 'replay', step)
                                 emit({'type': 'step', 'step': step})
