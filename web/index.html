@@ -11,7 +11,7 @@ label{display:block;margin:18px 0 8px}select,textarea,button{box-sizing:border-b
 textarea{height:140px;resize:vertical}button{background:#15594c;color:white;cursor:pointer;margin-top:20px}button:disabled{opacity:.5}
 .inline{display:flex;gap:10px;align-items:flex-start}.inline input{margin-top:5px}small{color:#49615d}img{width:100%;background:#e7ece8;border:1px solid #cbd4d3;border-radius:6px;min-height:180px}
 #status{font-weight:650;margin:0 0 16px}li{padding:8px 0;font-size:14px;overflow-wrap:anywhere}a{color:#15594c}
-#plan{white-space:pre-wrap;font-size:14px}#receipt{display:block;margin:12px 0}@media(max-width:800px){main{grid-template-columns:1fr}}
+#plan{white-space:pre-wrap;font-size:14px}#receipt:not([hidden]){display:block;margin:12px 0}@media(max-width:800px){main{grid-template-columns:1fr}}
 #repair-banner{padding:20px;border-left:8px solid #ac7100;background:#fff3d6;font-size:32px}
 #repair-banner.fixed{border-color:#167345;background:#e5f5ed}#repair-banner.failed{border-color:#bb2438;background:#ffebee}
 #repair-diff{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}.added{color:#075431;background:#d3f4e2}.removed{color:#8e1426;background:#ffe0e5}
@@ -37,6 +37,7 @@ const actionLabel = a => {
 $('variant').onchange = () => { $('requirement').value = $('variant').value === 'bug_counter' ? 'After I add one to-do and mark it done, the counter decreases to 0 items left.' : 'A new to-do is still in the list after I reload the page.'; };
 $('run-form').onsubmit = async event => {
  event.preventDefault(); failedRun = null; $('repair').hidden = true; $('repair-result').hidden = true; $('run').disabled = true; $('receipt').hidden = true; $('steps').replaceChildren(); $('plan').textContent = ''; $('status').textContent = 'Starting…';
+ $('screen').hidden = true;
  try {
   const response = await fetch('/api/run', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variant:$('variant').value,requirement:$('requirement').value,model:$('model').value,mock:$('mock').checked,approve_confirmations:$('approve').checked})});
   const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Run could not start');

@@ -43,6 +43,8 @@ def evaluate(checks, checkpoints, stop, *, agent_task='', marker='', steps=()):
         return 'ERROR', results, None
     if stop == 'max_actions':
         return 'INCONCLUSIVE', results, 'action_limit'
+    if stop == 'replay_interrupted':
+        return 'INCONCLUSIVE', results, 'replay_interrupted'
     steps = tuple(steps)
     if (marker and (check_mentions_marker or marker in agent_task) and
             not any(s.get('marker_seen') is True for s in steps) and
